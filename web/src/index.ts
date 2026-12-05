@@ -4,6 +4,9 @@ import styles from "./styles.css?raw";
 import client from "./client.js?raw";
 import audio from "./audio-worklet.js?raw";
 import audioQueue from "./audio-send-queue.js?raw";
+import invitation from "./invite-link.js?raw";
+import icon192 from "./icon-192.png?inline";
+import icon512 from "./icon-512.png?inline";
 
 type Identity = { id: string; name: string };
 type Descriptor = { id: string; name: string; host: Identity; translationProviderRequired?: boolean; startedAt?: number };
@@ -16,8 +19,28 @@ const headers = {
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
   "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
-  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
+const manifest = {
+  id: "/",
+  name: "Family Translator",
+  short_name: "Translator",
+  description: "Live Hungarian and English captions for a shared family conversation.",
+  lang: "en-GB",
+  start_url: "/",
+  scope: "/",
+  display: "standalone",
+  background_color: "#102024",
+  theme_color: "#102024",
+  icons: [
+    { src: "/icons/192.png", sizes: "192x192", type: "image/png" },
+    { src: "/icons/512.png", sizes: "512x512", type: "image/png" },
+  ],
+};
+function iconBytes(source: string): Uint8Array {
+  const encoded = source.slice(source.indexOf(",") + 1);
+  return Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+}
 const association = { applinks: { details: [{
   appIDs: ["SUR6QUSSV6.uk.co.familytranslator.ios", "SUR6QUSSV6.uk.co.familytranslator.mac"],
   components: [{ "/": "/r/*", comment: "Open conversation invitations in Family Translator." }],
@@ -81,15 +104,25 @@ export default {
       return ctx.exports.ConversationRoom.getByName(match[1].toLowerCase()).fetch(request);
     }
     if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "Method not allowed." }, 405);
+    if (url.pathname === "/manifest.webmanifest") {
+      return new Response(request.method === "HEAD" ? null : JSON.stringify(manifest), {
+        headers: { ...headers, "Content-Type": "application/manifest+json; charset=utf-8" },
+      });
+    }
+    const icon = url.pathname === "/icons/192.png" ? icon192 : url.pathname === "/icons/512.png" ? icon512 : null;
+    if (icon) return new Response(request.method === "HEAD" ? null : iconBytes(icon), {
+      headers: { ...headers, "Content-Type": "image/png" },
+    });
     const assets: Record<string, [string, string]> = {
       "/app.js": [client, "text/javascript; charset=utf-8"],
+      "/invite-link.js": [invitation, "text/javascript; charset=utf-8"],
       "/styles.css": [styles, "text/css; charset=utf-8"],
       "/audio-worklet.js": [audio, "text/javascript; charset=utf-8"],
       "/audio-send-queue.js": [audioQueue, "text/javascript; charset=utf-8"],
     };
     const asset = assets[url.pathname];
     if (asset) return new Response(request.method === "HEAD" ? null : asset[0], { headers: { ...headers, "Content-Type": asset[1] } });
-    if (url.pathname === "/" || /^\/r\/[0-9a-f-]{36}$/i.test(url.pathname)) {
+    if (url.pathname === "/" || /^\/(?:r|screen)\/[0-9a-f-]{36}$/i.test(url.pathname)) {
       return new Response(request.method === "HEAD" ? null : page, { headers: { ...headers, "Content-Type": "text/html; charset=utf-8" } });
     }
     return json({ error: "Not found." }, 404);
@@ -162,7 +195,7 @@ export class ConversationRoom extends DurableObject<Cloudflare.Env> {
     }
     if (data.type !== "packet" || !record(data.packet)) { ws.close(1008, "Invalid message"); return; }
     const packet = data.packet; const keys = Object.keys(packet);
-    if (keys.length !== 1 || !["hello", "audio", "microphoneRequest", "translationOffer", "translationMicrophoneState", "translationCaption", "translationAudioAcknowledged"].includes(keys[0])) { ws.close(1008, "Invalid message"); return; }
+    if (keys.length !== 1 || !["hello", "audio", "microphoneRequest", "microphoneTake", "translationOffer", "translationMicrophoneState", "translationCaption", "translationAudioAcknowledged"].includes(keys[0])) { ws.close(1008, "Invalid message"); return; }
     if (keys[0] === "hello") {
       const hello = packet.hello;
       if (!record(hello) || !record(hello.identity) || hello.version !== 1

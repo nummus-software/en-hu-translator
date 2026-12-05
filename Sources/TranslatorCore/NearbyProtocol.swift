@@ -58,6 +58,7 @@ enum RoomPacket: Codable, Sendable {
     case welcome(RoomSnapshot)
     case participants([RoomParticipant])
     case microphoneRequest(Bool)
+    case microphoneTake
     case microphoneReady(UUID)
     case microphoneStopped(String?)
     case audio(id: UUID, streamID: UUID, samples: Data)

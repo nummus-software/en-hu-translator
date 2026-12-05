@@ -49,8 +49,39 @@ it("serves the viewer without an API key and keeps invite fragments out of serve
   expect(await response.text()).toContain("No download, account or API key needed");
   expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
   expect(response.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'none'");
+  expect(response.headers.get("Content-Security-Policy")).toContain("manifest-src 'self'");
   const invalid = await SELF.fetch(`${origin}/api/rooms`, { method: "POST", body: "x".repeat(5000), headers: { "CF-Connecting-IP": crypto.randomUUID() } });
   expect(invalid.status).toBe(400);
+});
+
+it("opens a separate big-screen page outside the native app invitation path", async () => {
+  const roomID = crypto.randomUUID();
+  const response = await SELF.fetch(`${origin}/screen/${roomID}`);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.text()).toContain("join-title");
+  expect((await (await SELF.fetch(`${origin}/.well-known/apple-app-site-association`)).text())).not.toContain('"/screen/*"');
+});
+
+it("serves installable Android and Windows assets without caching invitations", async () => {
+  const manifestResponse = await SELF.fetch(`${origin}/manifest.webmanifest`);
+  expect(manifestResponse.status).toBe(200);
+  expect(manifestResponse.headers.get("Cache-Control")).toBe("no-store");
+  expect(manifestResponse.headers.get("Content-Type")).toContain("application/manifest+json");
+  const manifest = await manifestResponse.json<{ display: string; start_url: string; icons: { src: string; sizes: string }[] }>();
+  expect(manifest.display).toBe("standalone");
+  expect(manifest.start_url).toBe("/");
+  expect(manifest.icons.map(icon => icon.sizes)).toEqual(["192x192", "512x512"]);
+  for (const icon of manifest.icons) {
+    const response = await SELF.fetch(`${origin}${icon.src}`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("image/png");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    expect(Array.from(bytes.slice(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  }
+  const script = await SELF.fetch(`${origin}/invite-link.js`);
+  expect(script.status).toBe(200);
+  expect(await script.text()).toContain("invitationPath");
 });
 
 it("rejects absent, incorrect, cross-room and cross-origin credentials", async () => {
@@ -68,10 +99,12 @@ it("routes two independent microphones and transcript packets only to their host
   const host = await connect(invitation.id, hostHeaders(invitation.hostToken));
   expect(await host.next()).toEqual({ type: "ready" });
   const peers: Mailbox[] = [];
+  const guestIDs: string[] = [];
   for (let i = 0; i < 2; i++) {
     const guest = await connect(invitation.id, guestHeaders(invitation.token)); peers.push(guest);
     const open = await host.next<{ type: string; peerID: string }>(); expect(open.type).toBe("peerOpened");
     const connected = await guest.next<{ peerID: string; room: unknown }>(); expect(connected.room).toEqual(invitation.room);
+    guestIDs.push(connected.peerID);
     const hello = { hello: { version: 1, roomID: invitation.room.id, identity: { id: connected.peerID, name: `Guest ${i}` } } };
     guest.send({ type: "packet", packet: hello });
     expect(await host.next()).toEqual({ type: "packet", peerID: connected.peerID, packet: hello });
@@ -82,6 +115,9 @@ it("routes two independent microphones and transcript packets only to their host
     guest.send({ type: "packet", packet: audio });
     expect(await host.next()).toEqual({ type: "packet", peerID: connected.peerID, packet: audio });
   }
+  const take = { microphoneTake: {} };
+  peers[1].send({ type: "packet", packet: take });
+  expect(await host.next()).toEqual({ type: "packet", peerID: guestIDs[1], packet: take });
   for (const peer of peers) peer.socket.close(); host.socket.close();
 });
 

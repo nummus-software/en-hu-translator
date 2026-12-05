@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#102024">
   <meta name="referrer" content="no-referrer">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/192.png">
   <title>Family Translator</title>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
@@ -14,23 +17,31 @@
     <header><span class="mark" aria-hidden="true">↔</span><div><h1>Family Translator</h1><p id="room-name">English ↔ Magyar</p></div><span id="connection" class="connection">Ready</span></header>
     <section id="join-panel" class="join-panel">
       <p class="eyebrow">A conversation everyone can follow</p>
-      <h2>Welcome to the conversation.</h2>
-      <p>Read the English and Hungarian translations together. You can listen along or use your microphone when you’re ready.</p>
+      <h2 id="join-title">Welcome to the conversation.</h2>
+      <p id="join-description">Read the English and Hungarian translations together. You can listen along or use your microphone when you’re ready.</p>
       <form id="join-form">
-        <label for="name">Your name <span>shown beside your microphone</span></label>
+        <label for="name" id="join-name-label">Your name <span>shown beside your microphone</span></label>
         <input id="name" maxlength="32" autocomplete="given-name" placeholder="Your name" required>
         <button id="join-button" type="submit">Join conversation <span aria-hidden="true">→</span></button>
       </form>
-      <p id="no-invitation" hidden>Scan the QR code in the host’s Family Translator app, or open the invitation they shared with you.</p>
+      <div id="no-invitation" hidden>
+        <p>Scan the QR code in the host’s Family Translator app, or paste the invitation they shared with you.</p>
+        <form id="invitation-form">
+          <label for="invitation-link">Conversation invitation</label>
+          <input id="invitation-link" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…/r/…#…" required>
+          <button type="submit">Open conversation</button>
+        </form>
+        <p id="invitation-error" role="alert" hidden></p>
+      </div>
       <p class="privacy">No download, account or API key needed. Keep the host’s app open.</p>
     </section>
     <section id="conversation" hidden>
       <div class="transcript-toolbar"><span id="members">Connected</span><button id="follow" class="quiet" type="button">Following live ↓</button></div>
       <div id="transcript" role="log" aria-label="Translated conversation" aria-live="polite" aria-relevant="additions text"><p id="empty">Waiting for the conversation…</p></div>
-      <footer><div><strong id="mic-status">Your microphone is off</strong><span id="mic-help">You can read without sharing audio.</span></div><button id="microphone" type="button">Start microphone</button><button id="leave" class="quiet" type="button">Leave</button></footer>
+      <footer><div><strong id="mic-status">Your microphone is off</strong><span id="mic-help">You can read without sharing audio.</span></div><button id="microphone" type="button">Start microphone</button><button id="take-microphone" type="button" class="quiet" disabled>Take microphone</button><button id="leave" class="quiet" type="button">Leave</button></footer>
     </section>
     <p id="message" role="status" hidden></p>
-    <details><summary>About this conversation</summary><p>The host’s app translates the audio using OpenAI. Web audio and captions pass through Cloudflare; the host’s API key stays on their device. Audio and transcripts are not saved by this website. The invitation expires when the host ends it. Mute extra microphones if the same speech appears twice.</p></details>
+    <details><summary>About this conversation</summary><p>The host’s app translates the audio using OpenAI. Web audio and captions pass through Cloudflare; the host’s API key stays on their device. Audio and transcripts are not saved by this website. The invitation expires when the host ends it. Each microphone has its own named audio stream. Take microphone pauses the other devices when they pick up the same speech. Names identify devices, not voices recognized across the room.</p></details>
   </main>
 </body>
 </html>

@@ -132,7 +132,7 @@ final class NearbyController {
     }
     #endif
 
-    func startMicrophone() {
+    func startMicrophone(exclusive: Bool = false) {
         guard room.role.isActive, !wantsMicrophone else { return }
         wantsMicrophone = true
         state = .connecting
@@ -154,7 +154,7 @@ final class NearbyController {
                     guard !key.isEmpty else { throw NearbyError.translationRequired }
                     self.hostKey = key
                 }
-                try await self.room.startSharedMicrophone(canProvideTranslation: self.hostKey != nil)
+                try await self.room.startSharedMicrophone(canProvideTranslation: self.hostKey != nil, exclusive: exclusive)
             } catch {
                 guard self.captureID == token, self.wantsMicrophone, !Task.isCancelled else { return }
                 self.wantsMicrophone = false

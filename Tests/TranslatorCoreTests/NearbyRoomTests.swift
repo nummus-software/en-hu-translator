@@ -25,10 +25,12 @@ import Testing
         #expect(try NearbyProtocol.key(roomID: roomID, code: code) != NearbyProtocol.key(roomID: UUID(), code: code))
         let packet = RoomPacket.audio(id: UUID(), streamID: UUID(), samples: Data([0, 1, 2]))
         #expect(throws: (any Error).self) { try NearbyProtocol.decode(NearbyProtocol.encode(packet)) }
+        if case .microphoneTake = try NearbyProtocol.decode(Data(#"{"microphoneTake":{}}"#.utf8)) { }
+        else { Issue.record("The browser's microphone takeover packet must decode") }
         #expect(throws: (any Error).self) { try NearbyProtocol.decode(Data(repeating: 0, count: 2_097_153)) }
     }
 
-    @Test @MainActor func encryptedRoomSharesConcurrentAudioSnapshotClearAndDisconnect() async throws {
+    @Test @MainActor func encryptedRoomAllowsConcurrentMicrophonesAndOptionalHandoff() async throws {
         let host = NearbyRoom(identity: .init(name: "Host"))
         let a = NearbyRoom(identity: .init(name: "Simon"))
         let b = NearbyRoom(identity: .init(name: "Anna"))
@@ -62,18 +64,23 @@ import Testing
                                origin: .init(participantID: identity, name: name, streamID: stream)))
         }
         a.requestMicrophone(true)
-        b.requestMicrophone(true)
-        try await eventually {
-            a.participants.first(where: { $0.id == a.identity.id })?.microphone == .live &&
-            b.participants.first(where: { $0.id == b.identity.id })?.microphone == .live
-        }
+        try await eventually { a.participants.first(where: { $0.id == a.identity.id })?.microphone == .live }
         let streamA = try #require(streams[a.identity.id])
+        try await a.sendAudio(Data([1, 0]), streamID: streamA)
+        try await eventually { host.timeline.captions.count == 1 }
+        b.requestMicrophone(true)
+        try await eventually { b.participants.first(where: { $0.id == b.identity.id })?.microphone == .live &&
+            a.participants.first(where: { $0.id == a.identity.id })?.microphone == .live }
         let streamB = try #require(streams[b.identity.id])
-        async let sendA: Void = a.sendAudio(Data([1, 0]), streamID: streamA)
-        async let sendB: Void = b.sendAudio(Data([2, 0]), streamID: streamB)
-        try await sendA
-        try await sendB
+        try await b.sendAudio(Data([2, 0]), streamID: streamB)
         try await eventually { a.timeline.captions.count == 2 && b.timeline.captions.count == 2 }
+        b.takeMicrophone()
+        try await eventually { b.participants.first(where: { $0.id == b.identity.id })?.microphone == .live &&
+            a.participants.first(where: { $0.id == a.identity.id })?.microphone == .off }
+        do {
+            try await a.sendAudio(Data([0, 0]), streamID: streamA)
+            Issue.record("Taking the microphone must stop the previous stream")
+        } catch { #expect(error as? NearbyError == .microphoneNotReady) }
         #expect(received[a.identity.id] == Data([1, 0]))
         #expect(received[b.identity.id] == Data([2, 0]))
         #expect(a.timeline.captions.map(\.text) == host.timeline.captions.map(\.text))
@@ -88,14 +95,18 @@ import Testing
         host.clearTranscript()
         try await eventually { a.timeline.captions.isEmpty && b.timeline.captions.isEmpty && late.timeline.captions.isEmpty }
         host.publish(.init(id: "after-clear", source: .translation, text: "Again", startMilliseconds: 200, endMilliseconds: 300,
-                           origin: .init(participantID: a.identity.id, name: "Simon", streamID: streamA)))
+                           origin: .init(participantID: b.identity.id, name: "Anna", streamID: streamB)))
         try await eventually { a.timeline.captions.count == 1 && late.timeline.captions.count == 1 }
-        a.requestMicrophone(false)
-        try await eventually { a.participants.first(where: { $0.id == a.identity.id })?.microphone == .off }
+        b.requestMicrophone(false)
+        try await eventually { b.participants.first(where: { $0.id == b.identity.id })?.microphone == .off }
         do {
             try await a.sendAudio(Data([0, 0]), streamID: streamA)
             Issue.record("Stopped microphones must not send audio")
         } catch { #expect(error as? NearbyError == .microphoneNotReady) }
+        a.requestMicrophone(true)
+        b.requestMicrophone(true)
+        try await eventually { host.participants.first(where: { $0.id == a.identity.id })?.microphone == .live &&
+            host.participants.first(where: { $0.id == b.identity.id })?.microphone == .live }
         late.leave()
         try await eventually { host.participants.count == 3 }
         host.leave()
@@ -118,7 +129,7 @@ import Testing
         #expect(guest.notice != nil)
     }
 
-    @Test @MainActor func tvCoordinatesTwoMicrophonesWithoutDoingTranslation() async throws {
+    @Test @MainActor func tvSupportsConcurrentStreamsAndManualHandoffWithoutTranslating() async throws {
         let tv = NearbyRoom(identity: .init(name: "Apple TV"))
         let provider = NearbyRoom(identity: .init(name: "Translation phone"))
         let guest = NearbyRoom(identity: .init(name: "Guest"))
@@ -160,13 +171,23 @@ import Testing
         }
         try await provider.startSharedMicrophone(canProvideTranslation: true)
         try await eventually { provider.isTranslationProvider && guest.translationProvider?.id == provider.identity.id }
+        try await eventually { provider.participants.first(where: { $0.id == provider.identity.id })?.microphone == .live }
+        let b = try #require(streams[provider.identity.id])
+        try await provider.sendAudio(Data([1, 0]), streamID: b)
+        try await eventually { tv.timeline.captions.count == 1 }
         try await guest.startSharedMicrophone(canProvideTranslation: false)
-        try await eventually { provider.participants.filter { $0.microphone == .live }.count == 2 }
-        let a = try #require(streams[guest.identity.id]); let b = try #require(streams[provider.identity.id])
-        async let first: Void = guest.sendAudio(Data([1, 0]), streamID: a)
-        async let second: Void = provider.sendAudio(Data([1, 0]), streamID: b)
-        try await first; try await second
+        try await eventually { provider.participants.first(where: { $0.id == guest.identity.id })?.microphone == .live &&
+            provider.participants.first(where: { $0.id == provider.identity.id })?.microphone == .live }
+        let a = try #require(streams[guest.identity.id])
+        try await guest.sendAudio(Data([1, 0]), streamID: a)
         try await eventually { tv.timeline.captions.count == 2 && guest.timeline.captions.count == 2 }
+        guest.takeMicrophone()
+        try await eventually { provider.participants.first(where: { $0.id == guest.identity.id })?.microphone == .live &&
+            provider.participants.first(where: { $0.id == provider.identity.id })?.microphone == .off }
+        do {
+            try await provider.sendAudio(Data([1, 0]), streamID: b)
+            Issue.record("Taking the microphone must stop the provider's old stream")
+        } catch { #expect(error as? NearbyError == .microphoneNotReady) }
         #expect(received == [guest.identity.id, provider.identity.id])
         try late.join(descriptor: descriptor, endpoint: endpoint, code: code)
         try await eventually { late.role == .joined && late.timeline.captions.count == 2 && late.translationProvider != nil }
@@ -203,6 +224,56 @@ import Testing
         provider.onPacket?(.translationOffer(false))
         #expect(tv.translationProvider == nil)
         #expect(tv.role == .hosting)
+    }
+
+    @Test @MainActor func lateAudioAfterMicrophoneHandoffDoesNotDisconnectGuest() throws {
+        let host = NearbyRoom(identity: .init(name: "Host"))
+        defer { host.leave() }
+        try host.host(name: "Host", advertise: false)
+        let roomID = try #require(host.room?.id)
+        let first = TestRoomChannel(), second = TestRoomChannel()
+        let a = RoomIdentity(name: "Simon"), b = RoomIdentity(name: "Anna")
+        host.acceptChannel(first); host.acceptChannel(second)
+        first.onPacket?(.hello(version: 1, roomID: roomID, identity: a))
+        second.onPacket?(.hello(version: 1, roomID: roomID, identity: b))
+        let oldStream = UUID(), newStream = UUID()
+        host.onMicrophoneRequest = { identity, enabled in
+            host.setMicrophone(identity.id, state: enabled ? .live : .off,
+                               streamID: enabled ? (identity.id == a.id ? oldStream : newStream) : nil)
+        }
+        first.onPacket?(.microphoneRequest(true))
+        second.onPacket?(.microphoneTake)
+        #expect(host.participants.first { $0.id == a.id }?.microphone == .off)
+        #expect(host.participants.first { $0.id == b.id }?.microphone == .live)
+        first.onPacket?(.audio(id: UUID(), streamID: oldStream, samples: Data([1, 0])))
+        #expect(!first.closed)
+        #expect(host.participants.contains { $0.id == a.id })
+    }
+
+    @Test @MainActor func lateTranslationCaptionAfterHandoffKeepsProviderConnected() throws {
+        let tv = NearbyRoom(identity: .init(name: "TV"))
+        defer { tv.leave() }
+        try tv.host(name: "TV", advertise: false, translationProviderRequired: true)
+        let roomID = try #require(tv.room?.id)
+        let provider = TestRoomChannel(), first = TestRoomChannel(), second = TestRoomChannel()
+        let translator = RoomIdentity(name: "Translator")
+        let a = RoomIdentity(name: "Simon"), b = RoomIdentity(name: "Anna")
+        tv.acceptChannel(provider); tv.acceptChannel(first); tv.acceptChannel(second)
+        provider.onPacket?(.hello(version: 1, roomID: roomID, identity: translator))
+        first.onPacket?(.hello(version: 1, roomID: roomID, identity: a))
+        second.onPacket?(.hello(version: 1, roomID: roomID, identity: b))
+        provider.onPacket?(.translationOffer(true))
+        let oldStream = UUID()
+        first.onPacket?(.microphoneRequest(true))
+        provider.onPacket?(.translationMicrophoneState(participantID: a.id, state: .live, streamID: oldStream, message: nil))
+        second.onPacket?(.microphoneTake)
+        provider.onPacket?(.translationCaption(.init(id: "late", source: .translation,
+                                                       text: "Late", startMilliseconds: 0, endMilliseconds: 100,
+                                                       origin: .init(participantID: a.id, name: a.name, streamID: oldStream))))
+        #expect(!provider.closed)
+        #expect(tv.translationProvider == translator)
+        #expect(tv.timeline.captions.isEmpty)
+        #expect(tv.participants.first { $0.id == a.id }?.microphone == .off)
     }
 }
 

@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import TranslatorCore
 
@@ -17,6 +18,13 @@ struct NearbyRoomView: View {
 
     private var nearby: NearbyController { session.nearby }
     private var room: NearbyRoom { nearby.room }
+    private var screenInvitation: URL? {
+        guard let invitation = nearby.web.invitationURL,
+              invitation.path.hasPrefix("/r/") else { return nil }
+        var components = URLComponents(url: invitation, resolvingAgainstBaseURL: false)
+        components?.path = "/screen/" + invitation.lastPathComponent
+        return components?.url
+    }
 
     var body: some View {
         NavigationStack {
@@ -29,7 +37,7 @@ struct NearbyRoomView: View {
                 }
                 Section {
                     Text("Everyone shares one live transcript. A phone or Mac provides translation using its OpenAI key. Keep that device open. QR invitations work over the internet; room codes work on the same Wi-Fi.")
-                    Text("Microphones start muted. Each active microphone adds to API usage. If several phones hear the same person, mute the extra microphones to avoid duplicate captions.")
+                    Text("Each phone has its own named microphone and can listen alongside others. Take microphone is an optional fallback that pauses the other devices. A microphone's name does not identify other voices picked up nearby.")
                 }
                 .font(.footnote)
             }
@@ -69,6 +77,11 @@ struct NearbyRoomView: View {
                         Text("Scan with your phone camera. Opens Family Translator if installed, or the website. Guests don't need an API key.")
                             .font(.callout).multilineTextAlignment(.center)
                         ShareLink(item: invitation) { Label("Share invitation", systemImage: "square.and.arrow.up") }
+                        if let screenInvitation {
+                            ShareLink(item: screenInvitation) { Label("Share big-screen link", systemImage: "display") }
+                            Text("Open this link on a laptop or TV browser to read large captions without installing a TV app. You can also cast the laptop's browser tab to a TV.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
@@ -130,6 +143,12 @@ struct NearbyRoomView: View {
                 Label(nearby.state.isRunning ? "Mute my microphone" : session.startButtonTitle,
                       systemImage: nearby.state.isRunning ? "mic.slash" : "mic")
             }
+            Button("Take microphone (pause others)") {
+                if nearby.state.isRunning { room.takeMicrophone() }
+                else { nearby.startMicrophone(exclusive: true) }
+            }
+            .disabled(session.state != .idle || session.isDemo || nearby.state == .connecting ||
+                      (room.room?.translationProviderRequired == true && room.translationProvider == nil && !session.hasAPIKey))
         }
         Section("Microphones") {
             ForEach(room.participants) { participant in
